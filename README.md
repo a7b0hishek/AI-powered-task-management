@@ -1,7 +1,9 @@
-# AI Task Manager
+# Taskflow AI Workspace
 
-AI Task Manager is a Django application for tracking project tasks, monitoring
-budget health, and receiving AI-powered recommendations through Groq.
+Taskflow AI Workspace is a Django and React application for tracking project
+tasks, monitoring budget health, reviewing activity, and receiving AI-powered
+recommendations through Groq. Django owns the API, authentication, and data;
+React, TypeScript, and Vite provide the workspace interface.
 
 The application uses a simple RAG status model:
 
@@ -27,6 +29,12 @@ filtering, but budget usage controls the RAG status.
   - Update task details and budgets.
   - Delete tasks only after confirmation.
 - Task update history.
+- Session-based sign-in, registration, logout, password reset, profile editing,
+  and password changes.
+- Private per-user tasks, budgets, analytics, activity, and AI context.
+- Empty workspaces for newly registered users.
+- Explicit ownership migration for assigning previously unowned tasks to a
+  selected active administrator.
 - SQLite for local development.
 - PostgreSQL support through `DATABASE_URL`.
 - Production security settings and WhiteNoise static files.
@@ -85,6 +93,9 @@ filtering, but budget usage controls the RAG status.
 ├── frontend/                 # React, Vite, Tailwind CSS, shadcn-style UI
 ├── GenAI_app/
 │   ├── migrations/
+│   ├── management/commands/assign_legacy_tasks.py
+│   ├── api.py
+│   ├── auth_api.py
 │   ├── static/GenAI_app/styles.css
 │   ├── templates/
 │   ├── forms.py
@@ -176,8 +187,8 @@ available at `/admin/` for administrative access.
 
 The existing local SQLite database was backed up before the ownership
 migration. The migration preserved its 8 tasks and 3 task-history records.
-Those 8 tasks have been assigned to the explicitly selected active superuser
-`abhishek`; all 3 history entries remain attached to their original tasks.
+Those 8 tasks have been assigned to the explicitly selected active superuser;
+all 3 history entries remain attached to their original tasks.
 There are no unassigned tasks or pending legacy ownership markers in the
 current local database. New registrations still start with empty workspaces.
 
@@ -229,7 +240,7 @@ the main route to the built React app at `/app/`. The build is written to
 `GenAI_app/static/react/`; the original dashboard stays available at
 `/legacy/` and the existing task forms and history routes remain available.
 
-## React API
+## API and authentication
 
 The React app uses the existing Django models and database through these JSON
 routes:
@@ -243,12 +254,25 @@ routes:
 - `POST /api/ai/assistant/` preserves the existing natural-language assistant.
 - `GET /api/summary/` returns budget, status, and deadline totals.
 - `GET /api/csrf/` initializes the CSRF cookie used by browser writes.
+- `GET /api/auth/me/` returns the current signed-in user or `null`.
+- `POST /api/auth/register/`, `/api/auth/login/`, and `/api/auth/logout/`
+  create and manage Django sessions.
+- `POST /api/auth/password-reset/` requests a reset email;
+  `POST /api/auth/password-reset/confirm/` validates its one-time token.
+- `POST /api/auth/password-change/` changes the current user's password.
+- `PATCH /api/auth/profile/` updates the current user's profile details.
 
-API writes require a valid CSRF cookie and `X-CSRFToken` header. CORS is limited
-to the local Vite origins in development. For a separately hosted frontend,
-set `FRONTEND_ORIGINS` to a comma-separated list of exact origins, including
-the scheme (for example `https://tasks.example.com`). Same-origin deployments
-do not need a CORS allowlist entry. Keep `DJANGO_ALLOWED_HOSTS` and
+Task, history, summary, activity, and AI endpoints require an authenticated
+Django session and scope queries and AI prompts to that user. Writes, including
+login and registration, require a valid CSRF cookie and `X-CSRFToken` header.
+Session cookies are HttpOnly and SameSite Lax; secure cookies are enabled
+outside DEBUG. Password reset responses do not reveal whether an email belongs
+to an account.
+
+CORS is limited to the local Vite origins in development. For a separately
+hosted frontend, set `FRONTEND_ORIGINS` to comma-separated exact origins,
+including the scheme (for example `https://tasks.example.com`). Same-origin
+deployments do not need a CORS allowlist entry. Keep `DJANGO_ALLOWED_HOSTS` and
 `CSRF_TRUSTED_ORIGINS` aligned with the real deployment host.
 
 ## Workspace interface
@@ -261,9 +285,9 @@ load only when their dashboard sections are mounted. Choose Effects off,
 Balanced visuals, or High visuals in the sidebar; the OS reduced-motion setting
 is respected. High visuals add a deferred bloom effect to the 3D orb.
 
-The workspace has no account authentication or separate notification service.
-The attention menu shows counts calculated from the current task database, and
-the activity panel displays recorded task history.
+The attention menu shows counts from the signed-in user's task data. The
+activity panel displays that user's recorded task history; no separate
+notification service is required.
 
 ## Using the AI assistant
 
@@ -304,6 +328,15 @@ Run Django checks:
 PYTHONPATH=. .venv/bin/python RAG_app/manage.py check
 ```
 
+Build the React production bundle:
+
+```bash
+cd frontend
+npm ci
+npm run build
+cd ..
+```
+
 ## Production deployment
 
 Copy `.env.example` to `.env` and configure production values:
@@ -317,6 +350,15 @@ SECURE_SSL_REDIRECT=True
 SECURE_HSTS_SECONDS=31536000
 GROQ_API_KEY=your-groq-api-key
 DATABASE_URL=postgresql://user:password@host:5432/taskmanager
+EMAIL_BACKEND=django.core.mail.backends.smtp.EmailBackend
+EMAIL_HOST=smtp.example.com
+EMAIL_PORT=587
+EMAIL_HOST_USER=your-smtp-user
+EMAIL_HOST_PASSWORD=your-smtp-password
+EMAIL_USE_TLS=True
+EMAIL_USE_SSL=False
+DEFAULT_FROM_EMAIL=Taskflow <no-reply@example.com>
+PASSWORD_RESET_BASE_URL=https://your-domain.com/app/reset-password
 ```
 
 When `DATABASE_URL` is not set, local SQLite is used. Do not use SQLite for a
@@ -366,7 +408,11 @@ PYTHONPATH=. .venv/bin/python RAG_app/manage.py createsuperuser
 - Restrict `DJANGO_ALLOWED_HOSTS` to the real hostnames.
 - Configure `CSRF_TRUSTED_ORIGINS` with full HTTPS origins.
 - Rotate the Groq key if it has ever been exposed.
-- The workspace remains unauthenticated, matching the existing app behavior.
-  CORS and CSRF protect browser request boundaries; they do not restrict who
-  can read or change task data. Add user authentication before exposing
-  private task data on a public deployment.
+- Task and AI data endpoints require a signed-in user and enforce ownership in
+  backend querysets and AI context.
+- New registrations receive empty workspaces; legacy rows are never assigned
+  automatically to a registrant.
+- Use the explicit legacy assignment command only after selecting an active
+  superuser. It only assigns rows captured as unowned by the migration.
+- Keep email credentials, Groq keys, and Django secrets in the deployment
+  environment rather than in the repository.

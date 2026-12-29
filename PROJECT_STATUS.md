@@ -8,18 +8,17 @@ AI assistant APIs, and production deployment configuration are implemented.
 
 Session authentication and per-user workspace isolation are now implemented.
 The built-in Django `auth.User` remains the user model. The ownership migration
-has been applied after backing up SQLite to
-`/private/tmp/taskflow-auth-pre-ownership-20261229.sqlite3`. It preserved all 8
+has been applied after saving a protected backup outside the repository. It preserved all 8
 tasks and 3 history rows; the tasks are marked pending explicit legacy
 ownership and remain inaccessible to normal accounts until assignment. The
-user explicitly selected the active superuser `abhishek`; all 8 legacy tasks
+user explicitly selected an active superuser; all 8 legacy tasks
 have now been assigned to that account. All 3 history rows remain connected
 to their original tasks and are visible only through that owner.
 
-The workspace's `.git` directory is absent, so Git status and prior commit
-state cannot be verified from this checkout. No commit or push was made during
-the latest startup repair. `.gitignore` excludes `.env` and generated local
-files while allowing the placeholder-only `.env.example`.
+The source workspace is a file export without `.git` metadata. Git integration
+uses the existing repository checkout; `.gitignore` excludes `.env`, local
+databases, and generated files while allowing the placeholder-only
+`.env.example`.
 
 ## Status-document maintenance
 
@@ -54,12 +53,16 @@ Latest local validation:
   5174. Port 5173 was already occupied by a Node process and was left running.
 - HTTP checks returned 200 for Django `/app/login`, Vite `/app/login`, Django
   `/api/auth/me/`, and Vite's proxied `/api/csrf/`.
-- Final ownership check: 8 tasks owned by `abhishek`, 0 ownerless tasks, 3
+- Final ownership check: 8 tasks owned by the selected superuser, 0 ownerless tasks, 3
   history rows owned transitively through those tasks, and 0 pending legacy
   markers. No records were deleted.
 - README setup instructions now reflect the completed local ownership
   assignment and retain the explicit account-selection flow for a fresh
   database or future pending legacy rows.
+- README now documents the React/Vite application, Django session auth, private
+  per-user APIs and AI context, password reset mail settings, ownership
+  migration behavior, and current verification commands. Obsolete claims that
+  the workspace was unauthenticated have been removed.
 - The app is running at [http://127.0.0.1:5174/app/login](http://127.0.0.1:5174/app/login).
 - The root `.env` is present and Django can read a configured Groq key; its
   value is never recorded here. No live Groq request was sent because the
