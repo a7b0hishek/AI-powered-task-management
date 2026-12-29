@@ -1,28 +1,31 @@
 import datetime
 import hashlib
 import json
-import os
+import logging
+from pathlib import Path
 
 from django.contrib import messages
-from django.http import JsonResponse
+from django.contrib.auth.decorators import login_required
+from django.http import HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
-from dotenv import load_dotenv
+from django.views.decorators.csrf import csrf_protect, ensure_csrf_cookie
 
 from GenAI_app.forms import TaskForm, TaskUpdateForm
-from GenAI_app.helpers import ask_ai, ask_assistant, status_from_budget
+from GenAI_app.helpers import AIConfigurationError, AIServiceError, ask_ai, ask_assistant, get_groq_api_key, status_from_budget
 from GenAI_app.models import AIRequest, Task, TaskHistory
 
-load_dotenv()
-GROQ_API_KEY = os.environ.get('GROQ_API_KEY')
+logger = logging.getLogger(__name__)
 
 
+@login_required
 def index(request):
-    for task in Task.objects.all():
+    owned_tasks = Task.objects.filter(owner=request.user)
+    for task in owned_tasks:
         current_status = status_from_budget(task.original_budget, task.spent_budget)
         if task.status != current_status:
             task.status = current_status
             task.save(update_fields=('status', 'updated_at'))
-    tasks = Task.objects.all()
+    tasks = owned_tasks
     query = request.GET.get('q', '').strip()
     selected_status = request.GET.get('status', '').strip().lower()
     selected_deadline = request.GET.get('deadline', '').strip()
@@ -35,7 +38,7 @@ def index(request):
         tasks = tasks.filter(deadline_date__lt=today)
     elif selected_deadline == 'upcoming':
         tasks = tasks.filter(deadline_date__gte=today, deadline_date__lte=today + datetime.timedelta(days=7))
-    all_tasks = Task.objects.all()
+    all_tasks = owned_tasks
     for task in all_tasks:
         task.budget_percent = min(
             100,
@@ -61,7 +64,12 @@ def index(request):
     })
 
 
+@csrf_protect
 def ai_assistant(request):
+    if not request.user.is_authenticated:
+        if request.path.startswith('/api/'):
+            return JsonResponse({'detail': 'Authentication required.'}, status=401)
+        return redirect('/app/login')
     if request.method != 'POST':
         return JsonResponse({'error': 'Use POST for assistant requests.'}, status=405)
     try:
@@ -71,18 +79,19 @@ def ai_assistant(request):
             return JsonResponse({'error': 'Enter a question or task request up to 1000 characters.'}, status=400)
         pending_delete = request.session.get('pending_delete')
         if pending_delete and payload.get('confirm') and message.lower() in {'yes', 'confirm', 'delete'}:
-            task = get_object_or_404(Task, task_number=pending_delete)
+            task = get_object_or_404(Task, owner=request.user, task_number=pending_delete)
             task_name = task.name
             task.delete()
             request.session.pop('pending_delete', None)
             return JsonResponse({'reply': f'Task #{pending_delete} “{task_name}” was deleted.', 'action': 'deleted'})
-        command = ask_assistant(message, Task.objects.all())
+        owned_tasks = Task.objects.filter(owner=request.user)
+        command = ask_assistant(message, owned_tasks)
         if command.action == 'answer':
             return JsonResponse({'reply': command.reply, 'action': command.action})
         if command.task_number is None:
             return JsonResponse({'reply': command.reply, 'action': 'answer'})
         if command.action == 'delete':
-            task = get_object_or_404(Task, task_number=command.task_number)
+            task = get_object_or_404(Task, owner=request.user, task_number=command.task_number)
             if not payload.get('confirm'):
                 request.session['pending_delete'] = task.task_number
                 return JsonResponse({
@@ -109,12 +118,13 @@ def ai_assistant(request):
                 starting_date=fields['starting_date'],
                 deadline_date=fields['deadline_date'],
                 recommendation=str(fields.get('recommendation', '')),
+                owner=request.user,
             )
             task.status = status_from_budget(task.original_budget, task.spent_budget)
             task.save()
             TaskHistory.objects.create(task=task, action='created', changes={'source': 'ai_assistant'})
             return JsonResponse({'reply': f'Task #{task.task_number} “{task.name}” was created with {task.status} status.', 'action': 'created'})
-        task = get_object_or_404(Task, task_number=command.task_number)
+        task = get_object_or_404(Task, owner=request.user, task_number=command.task_number)
         fields = command.fields
         changed = []
         for field in ('name', 'description', 'spent_budget', 'recommendation'):
@@ -127,14 +137,28 @@ def ai_assistant(request):
         task.save()
         TaskHistory.objects.create(task=task, action='updated', changes={'source': 'ai_assistant', 'fields': changed})
         return JsonResponse({'reply': f'Task #{task.task_number} was updated. Its budget status is now {task.status}.', 'action': 'updated'})
-    except (json.JSONDecodeError, TypeError, ValueError, RuntimeError) as error:
-        return JsonResponse({'error': str(error)}, status=502)
+    except AIServiceError as error:
+        logger.warning('AI assistant service failure code=%s status=%s retryable=%s', error.code, error.status_code, error.retryable)
+        return JsonResponse({
+            'error': error.user_message,
+            'code': error.code,
+            'retryable': error.retryable,
+        }, status=error.status_code)
+    except (json.JSONDecodeError, TypeError, ValueError) as error:
+        logger.error('AI assistant application failure type=%s', type(error).__name__)
+        return JsonResponse({
+            'error': 'The assistant could not complete that request. Please check the request and try again.',
+            'code': 'ai_request_failed',
+            'retryable': False,
+        }, status=502)
 
 
+@login_required
 def add_page(request):
     return render(request, 'add.html', {'form': TaskForm()})
 
 
+@login_required
 def add_task(request):
     if request.method != 'POST':
         return redirect('index')
@@ -144,6 +168,7 @@ def add_task(request):
         return render(request, 'add.html', {'form': form}, status=400)
 
     task = form.save(commit=False)
+    task.owner = request.user
     task.task_number = (Task.objects.order_by('-task_number').values_list('task_number', flat=True).first() or 0) + 1
     task.status = status_from_budget(task.original_budget, task.spent_budget)
     task.save()
@@ -152,39 +177,62 @@ def add_task(request):
     return redirect('index')
 
 
+@login_required
 def task_history(request, task_number):
-    task = get_object_or_404(Task, task_number=task_number)
+    task = get_object_or_404(Task, owner=request.user, task_number=task_number)
     return render(request, 'history.html', {'task': task, 'history': task.history.all()})
 
 
+def react_home(request):
+    return redirect('react_app')
+
+
+@ensure_csrf_cookie
+def react_app(request, path=''):
+    """Serve the built React app under /app while retaining Django pages."""
+    from django.conf import settings
+
+    entrypoint = Path(settings.BASE_DIR).parent / 'GenAI_app' / 'static' / 'react' / 'index.html'
+    if not entrypoint.is_file():
+        return HttpResponse(
+            'React frontend is not built yet. From frontend/, run npm install and npm run build.',
+            status=503,
+            content_type='text/plain; charset=utf-8',
+        )
+    return HttpResponse(entrypoint.read_text(encoding='utf-8'), content_type='text/html; charset=utf-8')
+
+
+@login_required
 def delete_task(request, task_number):
     if request.method != 'POST':
         return redirect('index')
-    task = get_object_or_404(Task, task_number=task_number)
+    task = get_object_or_404(Task, owner=request.user, task_number=task_number)
     task_name = task.name
     task.delete()
     messages.success(request, f'Task {task_number} "{task_name}" was deleted.')
     return redirect('index')
 
 
+@login_required
 def update_page(request):
     initial = {}
     task_number = request.GET.get('task_number', '').strip()
     if task_number.isdigit():
         initial['task_number'] = int(task_number)
-        task = Task.objects.filter(task_number=task_number).first()
+        task = Task.objects.filter(owner=request.user, task_number=task_number).first()
         if task:
             initial['spent_budget'] = task.spent_budget
             initial['recommendation'] = task.recommendation
     return render(request, 'update.html', {'form': TaskUpdateForm(initial=initial)})
 
 
+@login_required
 def update_status(request):
     if request.method != 'POST':
         return redirect('index')
 
     task_number = request.POST.get('task_number')
-    task = get_object_or_404(Task, task_number=task_number) if task_number else None
+    task = get_object_or_404(Task, owner=request.user, task_number=task_number) if task_number else None
     form = TaskUpdateForm(request.POST, instance=task)
     if not form.is_valid():
         messages.error(request, ' '.join(form.errors.get_json_data().get(field, [{}])[0].get('message', '') for field in form.errors))
@@ -203,8 +251,11 @@ def update_status(request):
         task.recommendation = recommendation
 
     if form.cleaned_data.get('generate_recommendation'):
-        if not GROQ_API_KEY:
-            messages.error(request, 'Groq API key is not configured. Add GROQ_API_KEY or enter a manual recommendation.')
+        try:
+            get_groq_api_key()
+        except AIConfigurationError as error:
+            logger.warning('Legacy recommendation configuration failure code=%s', error.code)
+            messages.error(request, error.user_message)
             return redirect('update_page')
         request_data = {
             'task': task.task_number,
@@ -234,9 +285,14 @@ def update_status(request):
                     'recommended_actions': ai_result.recommended_actions,
                 }
                 AIRequest.objects.create(task=task, request_hash=request_hash, status=AIRequest.STATUS_SUCCESS, response=ai_data, attempts=ai_result.attempts)
-            except (RuntimeError, ValueError) as error:
+            except AIServiceError as error:
                 AIRequest.objects.create(task=task, request_hash=request_hash, status=AIRequest.STATUS_FAILED, error=str(error), attempts=3)
-                messages.error(request, f'AI recommendation failed: {error}')
+                messages.error(request, error.user_message)
+                return redirect('update_page')
+            except (RuntimeError, ValueError) as error:
+                logger.error('Recommendation application failure type=%s', type(error).__name__)
+                AIRequest.objects.create(task=task, request_hash=request_hash, status=AIRequest.STATUS_FAILED, error=type(error).__name__, attempts=1)
+                messages.error(request, 'AI recommendation could not be generated. Please try again.')
                 return redirect('update_page')
         task.recommendation = ai_data['recommendation']
         task.risks = ai_data['risks']

@@ -1,4 +1,5 @@
 from django.db import models
+from django.conf import settings
 
 
 class Task(models.Model):
@@ -12,6 +13,13 @@ class Task(models.Model):
     )
 
     task_number = models.PositiveIntegerField(unique=True)
+    owner = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.PROTECT,
+        related_name='tasks',
+    )
     name = models.CharField(max_length=200, default='Untitled task')
     description = models.TextField(blank=True)
     original_budget = models.DecimalField(max_digits=12, decimal_places=2)
@@ -55,3 +63,20 @@ class AIRequest(models.Model):
 
     class Meta:
         ordering = ('-created_at',)
+
+
+class LegacyOwnership(models.Model):
+    """Marks tasks present at the ownership migration for explicit assignment."""
+    task = models.OneToOneField(Task, on_delete=models.CASCADE, related_name='pending_legacy_ownership')
+    captured_at = models.DateTimeField(auto_now_add=True)
+
+
+class LoginThrottle(models.Model):
+    fingerprint = models.CharField(max_length=64, unique=True)
+    attempts = models.PositiveSmallIntegerField(default=0)
+    window_started_at = models.DateTimeField()
+    blocked_until = models.DateTimeField(null=True, blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        indexes = [models.Index(fields=('updated_at',))]

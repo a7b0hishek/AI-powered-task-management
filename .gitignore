@@ -9,6 +9,9 @@
 
 # Virtual environments
 .venv/
+frontend/node_modules
+frontend/.vite/
+frontend/dist/
 venv/
 env/
 ENV/
@@ -31,7 +34,18 @@ htmlcov/
 local_settings.py
 db.sqlite3
 db.sqlite3-journal
+*.sqlite3
+*.sqlite3-*
+*.db
+*.db-*
+*.sqlite
+*.sqlite-*
+*.bak
+*.backup
+*.dump
+*.sql.gz
 RAG_app/staticfiles/
+GenAI_app/static/react/
 
 # macOS and editor files
 .DS_Store

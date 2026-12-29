@@ -62,6 +62,13 @@ filtering, but budget usage controls the RAG status.
 
 - Python
 - Django
+- React
+- Vite
+- Tailwind CSS
+- shadcn/ui component conventions
+- React Router
+- Axios
+- Lucide React
 - SQLite for local development
 - PostgreSQL for production
 - LangChain
@@ -75,6 +82,7 @@ filtering, but budget usage controls the RAG status.
 
 ```text
 .
+├── frontend/                 # React, Vite, Tailwind CSS, shadcn-style UI
 ├── GenAI_app/
 │   ├── migrations/
 │   ├── static/GenAI_app/styles.css
@@ -129,9 +137,19 @@ At minimum, set the Groq key:
 
 ```env
 GROQ_API_KEY=your-groq-api-key
+GROQ_MODEL=openai/gpt-oss-20b
 ```
 
-Never commit `.env` or expose API keys in source code.
+The key is read by Django from the repository-root `.env` file and is never
+sent to React. `GROQ_MODEL` is optional; the default is
+`openai/gpt-oss-20b`. Never commit `.env` or expose API keys in source code.
+
+Password reset uses Django's email backend. Local development defaults to the
+console backend; reset URLs point to the Vite app. For production, configure
+`EMAIL_BACKEND`, `EMAIL_HOST`, `EMAIL_PORT`, `EMAIL_HOST_USER`,
+`EMAIL_HOST_PASSWORD`, `EMAIL_USE_TLS` or `EMAIL_USE_SSL`, `DEFAULT_FROM_EMAIL`,
+and `PASSWORD_RESET_BASE_URL` in the environment. The reset endpoint always
+returns the same response whether or not the email matches an account.
 
 ### 4. Apply migrations
 
@@ -145,13 +163,107 @@ PYTHONPATH=. .venv/bin/python RAG_app/manage.py migrate
 ### 5. Start the development server
 
 ```bash
-PYTHONPATH=. .venv/bin/python RAG_app/manage.py runserver
+DJANGO_DEBUG=True PYTHONPATH=. .venv/bin/python RAG_app/manage.py runserver 127.0.0.1:8000
 ```
 
-Open [http://127.0.0.1:8000/](http://127.0.0.1:8000/).
-
-The main task dashboard does not require sign-in. The Django admin remains
+The React workspace requires a session login at `/app/login`. New registrations
+receive an empty private workspace. The retained Django interface at
+`/legacy/` and all task, activity, analytics, and AI APIs require authentication
+and only return records owned by the signed-in user. The Django admin remains
 available at `/admin/` for administrative access.
+
+### Current local database ownership
+
+The existing local SQLite database was backed up before the ownership
+migration. The migration preserved its 8 tasks and 3 task-history records.
+Those 8 tasks have been assigned to the explicitly selected active superuser
+`abhishek`; all 3 history entries remain attached to their original tasks.
+There are no unassigned tasks or pending legacy ownership markers in the
+current local database. New registrations still start with empty workspaces.
+
+For a fresh database or when you intentionally need another administrator,
+create the account interactively. Enter credentials only at the terminal
+prompts:
+
+```bash
+PYTHONPATH=. .venv/bin/python RAG_app/manage.py createsuperuser
+```
+
+If a newly applied ownership migration captured unassigned legacy tasks, use
+the exact username of the chosen active superuser to assign only those rows:
+
+```bash
+PYTHONPATH=. .venv/bin/python RAG_app/manage.py assign_legacy_tasks --username YOUR_ADMIN_USERNAME
+```
+
+The command only accepts an active superuser and does not touch tasks created
+after the ownership migration.
+
+### 6. Run the React frontend
+
+Keep Django running in the first terminal. In a second terminal, from the
+repository root:
+
+```bash
+cd frontend
+npm ci
+npm run dev
+```
+
+Open [http://127.0.0.1:5173/app/login](http://127.0.0.1:5173/app/login). If port 5173 is
+already occupied, Vite selects the next free port (for example 5174). Vite
+proxies `/api/` requests to Django on `127.0.0.1:8000`, so the browser uses the
+CSRF-protected backend and the existing database. The original Django UI stays
+available at [http://127.0.0.1:8000/legacy/](http://127.0.0.1:8000/legacy/).
+
+To build the React app for Django/WhiteNoise, from the repository root run:
+
+```bash
+cd frontend
+npm ci
+npm run build
+```
+
+Then open [http://127.0.0.1:8000/](http://127.0.0.1:8000/). Django redirects
+the main route to the built React app at `/app/`. The build is written to
+`GenAI_app/static/react/`; the original dashboard stays available at
+`/legacy/` and the existing task forms and history routes remain available.
+
+## React API
+
+The React app uses the existing Django models and database through these JSON
+routes:
+
+- `GET /api/tasks/` supports `q`, `status`, and `deadline` filters.
+- `POST /api/tasks/`, `GET/PATCH/DELETE /api/tasks/<task_number>/` manage tasks.
+- `GET /api/tasks/<task_number>/history/` returns the existing audit trail.
+- `GET /api/activity/` returns the latest recorded task changes.
+- `POST /api/tasks/<task_number>/recommendation/` uses the existing Groq
+  integration and cache.
+- `POST /api/ai/assistant/` preserves the existing natural-language assistant.
+- `GET /api/summary/` returns budget, status, and deadline totals.
+- `GET /api/csrf/` initializes the CSRF cookie used by browser writes.
+
+API writes require a valid CSRF cookie and `X-CSRFToken` header. CORS is limited
+to the local Vite origins in development. For a separately hosted frontend,
+set `FRONTEND_ORIGINS` to a comma-separated list of exact origins, including
+the scheme (for example `https://tasks.example.com`). Same-origin deployments
+do not need a CORS allowlist entry. Keep `DJANGO_ALLOWED_HOSTS` and
+`CSRF_TRUSTED_ORIGINS` aligned with the real deployment host.
+
+## Workspace interface
+
+The React workspace supports a light/dark theme, a collapsible desktop sidebar,
+mobile bottom navigation, live task search with `Ctrl+K` or `⌘K`, budget and
+deadline filters, and board/table views. Board lanes are read-only because the
+application derives RAG status from budget usage. The assistant orb and charts
+load only when their dashboard sections are mounted. Choose Effects off,
+Balanced visuals, or High visuals in the sidebar; the OS reduced-motion setting
+is respected. High visuals add a deferred bloom effect to the 3D orb.
+
+The workspace has no account authentication or separate notification service.
+The attention menu shows counts calculated from the current task database, and
+the activity panel displays recorded task history.
 
 ## Using the AI assistant
 
@@ -214,7 +326,7 @@ For Render, use these commands from the repository root:
 
 ```bash
 # Build command
-pip install -r requirements.txt && PYTHONPATH=. python RAG_app/manage.py collectstatic --noinput && PYTHONPATH=. python RAG_app/manage.py migrate
+cd frontend && npm ci && npm run build && cd .. && pip install -r requirements.txt && PYTHONPATH=. python RAG_app/manage.py collectstatic --noinput && PYTHONPATH=. python RAG_app/manage.py migrate
 
 # Start command
 PYTHONPATH=. gunicorn --chdir RAG_app system_config.wsgi:application --bind 0.0.0.0:$PORT
@@ -254,3 +366,7 @@ PYTHONPATH=. .venv/bin/python RAG_app/manage.py createsuperuser
 - Restrict `DJANGO_ALLOWED_HOSTS` to the real hostnames.
 - Configure `CSRF_TRUSTED_ORIGINS` with full HTTPS origins.
 - Rotate the Groq key if it has ever been exposed.
+- The workspace remains unauthenticated, matching the existing app behavior.
+  CORS and CSRF protect browser request boundaries; they do not restrict who
+  can read or change task data. Add user authentication before exposing
+  private task data on a public deployment.
