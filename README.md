@@ -44,8 +44,8 @@ filtering, but budget usage controls the RAG status.
 
 ### Login Dashboard
 
-![Login Dashboard] (<img width="1440" height="900" alt="image" src="https://github.com/user-attachments/assets/0d6dff5d-3ad7-41a0-8e89-4ae96faa170b" />
-)
+ (<img width="1440" height="900" alt="image" src="https://github.com/user-attachments/assets/0d6dff5d-3ad7-41a0-8e89-4ae96faa170b" />
+
 
 ### Create task
 
