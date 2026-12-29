@@ -42,29 +42,45 @@ filtering, but budget usage controls the RAG status.
 
 ## Screenshots
 
+### Login Dashboard
+
+![Login Dashboard](<img width="1440" height="900" alt="image" src="https://github.com/user-attachments/assets/0d6dff5d-3ad7-41a0-8e89-4ae96faa170b" />
+)
+
+### Create task
+
+![Create task] (<img width="1440" height="900" alt="image" src="https://github.com/user-attachments/assets/12f4e94e-8760-4e06-865d-45a6ec0055b7" />
+)
+
 ### Dashboard overview
 
-![AI Task Manager dashboard](img/Pasted%2024-10-2026%20at%2017.39.36.png)
+![AI Task Manager dashboard](<img width="1440" height="900" alt="image" src="https://github.com/user-attachments/assets/c4df2fe9-1379-47a3-aed0-01a410fd28c5" />
+)
 
 ### AI assistant and task workspace
 
-![AI assistant and task cards](img/Pasted%2024-10-2026%20at%2017.51.28.png)
+![AI assistant and task cards](<img width="1440" height="900" alt="image" src="https://github.com/user-attachments/assets/e7f0abad-c33b-4c63-b2d0-c36e943bfe2c" />
+)
 
 ### Task cards and budget statuses
 
-![Task cards with budget status](img/Pasted%2024-10-2026%20at%2017.52.12.png)
+![Task cards with budget status](<img width="1440" height="900" alt="image" src="https://github.com/user-attachments/assets/4d0421a7-c30c-4e21-be6d-e741a95e0283" />
+)
 
 ### Update task form
 
-![Update task form](img/Pasted%2024-10-2026%20at%2017.52.29.png)
+![Update task form](<img width="1440" height="900" alt="image" src="https://github.com/user-attachments/assets/1c1f303d-bb1d-4bd0-b481-b9c5fe0e68b9" />
+)
 
-### Update task form with status guidance
+### Update task form with status Activity guidance
 
-![Task update status guidance](img/Pasted%2024-10-2026%20at%2017.52.30.png)
+![Task update status guidance](<img width="1440" height="900" alt="image" src="https://github.com/user-attachments/assets/4985bcfc-4a72-45fa-b2c5-f7ec93b1e6c0" />
+)
 
 ### Dashboard task list
 
-![Dashboard task list](img/Pasted%2024-10-2026%20at%2017.40.01.png)
+![Dashboard task list](<img width="1440" height="900" alt="image" src="https://github.com/user-attachments/assets/1a9e140e-f464-4d15-8a60-ebfd8d5b5131" />
+)
 
 ## Technology stack
 
